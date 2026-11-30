@@ -51,6 +51,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -88,6 +89,7 @@ import com.example.data.local.ExpenseEntity
 import com.example.data.local.PaymentMethods
 import com.example.data.local.SaleWithItems
 import com.example.ui.model.Formatters
+import com.example.ui.viewmodel.ProductPeriodStat
 import com.example.ui.viewmodel.ReportPeriodMode
 import com.example.ui.viewmodel.ShopUiState
 
@@ -363,6 +365,13 @@ fun ReportsScreen(
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color(0xFFA7F3B5)
                             )
+                            if (report.totalSalesAr > 0L) {
+                                Text(
+                                    text = "${Formatters.formatPercent(report.profitMarginPercent)} amin'ny lafo",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFA7F3B5)
+                                )
+                            }
                         }
                     }
                 }
@@ -386,7 +395,8 @@ fun ReportsScreen(
                         label = "Varotra Cash",
                         value = Formatters.formatAriary(report.cashSalesAr),
                         modifier = Modifier.weight(1f),
-                        accentColor = MaterialTheme.colorScheme.secondary
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        trailingHint = if (report.totalSalesAr > 0L) Formatters.formatPercent(report.cashSalesPercent) else null
                     )
                 }
                 Row(
@@ -403,7 +413,8 @@ fun ReportsScreen(
                         label = "Varotra Trosa",
                         value = Formatters.formatAriary(report.creditSalesAr),
                         modifier = Modifier.weight(1f),
-                        accentColor = MaterialTheme.colorScheme.tertiary
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        trailingHint = if (report.totalSalesAr > 0L) Formatters.formatPercent(report.creditSalesPercent) else null
                     )
                 }
                 if (report.expensesAr > 0L) {
@@ -413,28 +424,48 @@ fun ReportsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         accentColor = MaterialTheme.colorScheme.error,
                         trailingHint = "Lisitra",
-                        onClick = { selectedSection = 1 }
+                        onClick = { selectedSection = 2 }
                     )
                 }
             }
         }
 
-        // Segmented switcher for History
+        // Segmented switcher for History & Percentages
         item {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = selectedSection == 0,
                     onClick = { selectedSection = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
                 ) {
-                    Text("Varotra (${report.filteredSales.size})")
+                    Text(
+                        text = "Varotra (${report.filteredSales.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 SegmentedButton(
                     selected = selectedSection == 1,
                     onClick = { selectedSection = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    modifier = Modifier.testTag("reports_percent_tab")
                 ) {
-                    Text("Fandaniana (${report.filteredExpenses.size})")
+                    Text(
+                        text = "Isan-jato (%)",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SegmentedButton(
+                    selected = selectedSection == 2,
+                    onClick = { selectedSection = 2 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
+                ) {
+                    Text(
+                        text = "Fandaniana (${report.filteredExpenses.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -477,6 +508,48 @@ fun ReportsScreen(
                         saleWithItems = saleWithItems,
                         onVoidClick = { saleToVoid = saleWithItems }
                     )
+                }
+            }
+        } else if (selectedSection == 1) {
+            item {
+                PercentageSummaryCard(
+                    totalSalesAr = report.totalSalesAr,
+                    estimatedProfitAr = report.estimatedProfitAr,
+                    profitMarginPercent = report.profitMarginPercent,
+                    cashSalesPercent = report.cashSalesPercent,
+                    creditSalesPercent = report.creditSalesPercent
+                )
+            }
+            if (report.productBreakdown.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Tsy mbola misy antsipirian'entana lafo",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Rehefa misy varotra ato amin'ity fotoana ity dia hiseho eto ny isan-jaton'ny lafo sy ny tombony isaky ny entana.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    report.productBreakdown,
+                    key = { "${it.productName}_${it.unit}" }
+                ) { stat ->
+                    ProductPercentageCard(stat = stat)
                 }
             }
         } else {
@@ -956,4 +1029,181 @@ private fun AddExpenseDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PercentageSummaryCard(
+    totalSalesAr: Long,
+    estimatedProfitAr: Long,
+    profitMarginPercent: Double,
+    cashSalesPercent: Double,
+    creditSalesPercent: Double
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Isan-jato ankapobeny",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Taham-tombony (Tombony / Lafo)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${Formatters.formatPercent(profitMarginPercent)} (${Formatters.formatAriary(estimatedProfitAr)})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { (profitMarginPercent / 100.0).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = MaterialTheme.colorScheme.secondary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                )
+            }
+
+            if (totalSalesAr > 0L) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Cash: ${Formatters.formatPercent(cashSalesPercent)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Trosa: ${Formatters.formatPercent(creditSalesPercent)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (cashSalesPercent / 100.0).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.tertiaryContainer
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProductPercentageCard(stat: ProductPeriodStat) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stat.productName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = Formatters.formatQty(stat.quantitySold, stat.unit),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Lafo: ${Formatters.formatAriary(stat.salesAr)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${Formatters.formatPercent(stat.salesSharePercent)} amin'ny lafo",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { (stat.salesSharePercent / 100.0).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Tombony: ${Formatters.formatAriary(stat.profitAr)} (+${Formatters.formatPercent(stat.marginPercent)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${Formatters.formatPercent(stat.profitSharePercent)} amin'ny tombony",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { (stat.profitSharePercent / 100.0).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.secondary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                )
+            }
+        }
+    }
 }

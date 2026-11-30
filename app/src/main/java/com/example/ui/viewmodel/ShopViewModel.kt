@@ -87,6 +87,17 @@ data class DailySummary(
     val drawerNetCashAr: Long = 0L
 )
 
+data class ProductPeriodStat(
+    val productName: String,
+    val unit: String,
+    val quantitySold: Double,
+    val salesAr: Long,
+    val profitAr: Long,
+    val salesSharePercent: Double,
+    val profitSharePercent: Double,
+    val marginPercent: Double
+)
+
 data class PeriodReportSummary(
     val mode: ReportPeriodMode = ReportPeriodMode.DAY,
     val anchorMillis: Long = System.currentTimeMillis(),
@@ -100,6 +111,10 @@ data class PeriodReportSummary(
     val expensesAr: Long = 0L,
     val estimatedProfitAr: Long = 0L,
     val netCashAr: Long = 0L,
+    val profitMarginPercent: Double = 0.0,
+    val cashSalesPercent: Double = 0.0,
+    val creditSalesPercent: Double = 0.0,
+    val productBreakdown: List<ProductPeriodStat> = emptyList(),
     val filteredSales: List<SaleWithItems> = emptyList(),
     val filteredExpenses: List<ExpenseEntity> = emptyList()
 )
@@ -233,6 +248,39 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
         val periodExpensesTotal = periodExpensesList.sumOf { it.amountAr }
         val periodNetCash = periodCashSales + periodRepaid - periodExpensesTotal
 
+        val profitMarginPercent = if (periodTotalSales > 0L) {
+            periodProfit * 100.0 / periodTotalSales
+        } else 0.0
+        val cashSalesPercent = if (periodTotalSales > 0L) {
+            periodCashSales * 100.0 / periodTotalSales
+        } else 0.0
+        val creditSalesPercent = if (periodTotalSales > 0L) {
+            periodCreditSales * 100.0 / periodTotalSales
+        } else 0.0
+
+        val allPeriodItems = periodSales.flatMap { it.items }
+        val totalItemSalesAr = allPeriodItems.sumOf { (it.unitPriceAr * it.quantity).roundToLong() }
+        val totalItemProfitAr = allPeriodItems.sumOf { ((it.unitPriceAr - it.costPriceAr) * it.quantity).roundToLong() }
+
+        val productBreakdown = allPeriodItems
+            .groupBy { it.productName to it.unit }
+            .map { (key, items) ->
+                val qty = items.sumOf { it.quantity }
+                val salesSum = items.sumOf { (it.unitPriceAr * it.quantity).roundToLong() }
+                val profitSum = items.sumOf { ((it.unitPriceAr - it.costPriceAr) * it.quantity).roundToLong() }
+                ProductPeriodStat(
+                    productName = key.first,
+                    unit = key.second,
+                    quantitySold = qty,
+                    salesAr = salesSum,
+                    profitAr = profitSum,
+                    salesSharePercent = if (totalItemSalesAr > 0L) salesSum * 100.0 / totalItemSalesAr else 0.0,
+                    profitSharePercent = if (totalItemProfitAr > 0L) profitSum * 100.0 / totalItemProfitAr else 0.0,
+                    marginPercent = if (salesSum > 0L) profitSum * 100.0 / salesSum else 0.0
+                )
+            }
+            .sortedByDescending { it.salesAr }
+
         val periodLabel = when (periodMode) {
             ReportPeriodMode.DAY -> Formatters.formatMalagasyDayLabel(anchor)
             ReportPeriodMode.MONTH -> Formatters.formatMalagasyMonthLabel(anchor)
@@ -284,6 +332,10 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
                 expensesAr = periodExpensesTotal,
                 estimatedProfitAr = periodProfit,
                 netCashAr = periodNetCash,
+                profitMarginPercent = profitMarginPercent,
+                cashSalesPercent = cashSalesPercent,
+                creditSalesPercent = creditSalesPercent,
+                productBreakdown = productBreakdown,
                 filteredSales = periodSales,
                 filteredExpenses = periodExpensesList
             ),
@@ -485,6 +537,69 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
         }
     }
 
+    fun setCartLineQuantity(key: String, newQty: Double) {
+        cartLines.update { current ->
+            current.mapNotNull { line ->
+                if (line.key != key) line
+                else {
+                    when {
+                        newQty <= 0.0 -> null
+                        line.maxAvailableStock != null && newQty > line.maxAvailableStock -> {
+                            _messages.tryEmit("Tsy ampy tahiry (${Formatters.formatQty(line.maxAvailableStock, line.unit)} sisa)")
+                            line.copy(quantity = line.maxAvailableStock)
+                        }
+                        else -> line.copy(quantity = newQty)
+                    }
+                }
+            }
+        }
+    }
+
+    fun setProductCartQuantity(product: ProductEntity, newQty: Double) {
+        val key = "p_${product.id}"
+        if (newQty <= 0.0) {
+            cartLines.update { current -> current.filterNot { it.key == key } }
+            return
+        }
+        val clampedQty = if (newQty > product.stockQty) {
+            _messages.tryEmit("Tsy ampy tahiry (${Formatters.formatQty(product.stockQty, product.unit)} sisa)")
+            product.stockQty
+        } else {
+            newQty
+        }
+        if (clampedQty <= 0.0) return
+
+        cartLines.update { current ->
+            val exists = current.any { it.key == key }
+            if (exists) {
+                current.map { if (it.key == key) it.copy(quantity = clampedQty) else it }
+            } else {
+                current + CartLine(
+                    key = key,
+                    productId = product.id,
+                    name = product.name,
+                    unit = product.unit,
+                    unitPriceAr = product.sellPriceAr,
+                    costPriceAr = product.costPriceAr,
+                    quantity = clampedQty,
+                    maxAvailableStock = product.stockQty
+                )
+            }
+        }
+    }
+
+    fun findProductByScannedCode(rawCode: String): ProductEntity? {
+        val code = rawCode.trim()
+        if (code.isEmpty()) return null
+        val products = uiState.value.products
+        return products.firstOrNull { product ->
+            product.effectiveQrCode().equals(code, ignoreCase = true) ||
+                (product.qrCode.isNotBlank() && product.qrCode.trim().equals(code, ignoreCase = true)) ||
+                "TSK-${product.id}".equals(code, ignoreCase = true) ||
+                product.id.toString() == code
+        }
+    }
+
     fun addCustomCartItem(name: String, amountAr: Long) {
         if (amountAr <= 0L) return
         val label = name.trim().ifBlank { "Entana tsotra" }
@@ -589,7 +704,8 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
         costPriceAr: Long,
         sellPriceAr: Long,
         stockQty: Double,
-        minStockAlert: Double
+        minStockAlert: Double,
+        qrCode: String = ""
     ) {
         if (name.isBlank()) {
             _messages.tryEmit("Soraty ny anaran'ny entana")
@@ -606,7 +722,8 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
                         costPriceAr = costPriceAr.coerceAtLeast(0L),
                         sellPriceAr = sellPriceAr.coerceAtLeast(0L),
                         stockQty = stockQty.coerceAtLeast(0.0),
-                        minStockAlert = minStockAlert.coerceAtLeast(0.0)
+                        minStockAlert = minStockAlert.coerceAtLeast(0.0),
+                        qrCode = qrCode.trim()
                     )
                 )
                 _messages.emit(

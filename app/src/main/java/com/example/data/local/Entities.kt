@@ -40,8 +40,11 @@ data class ProductEntity(
     val sellPriceAr: Long,
     val stockQty: Double,
     val minStockAlert: Double = 5.0,
+    val qrCode: String = "",
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    fun effectiveQrCode(): String = qrCode.trim().ifEmpty { "TSK-$id" }
+}
 
 @Entity(tableName = "customers")
 data class CustomerEntity(

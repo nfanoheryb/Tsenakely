@@ -23,4 +23,9 @@
     <string name="desc_pick_date">Hisafidy daty</string>
     <string name="desc_out_of_stock_list">Lisitry ny entana lany</string>
     <string name="desc_copy_list">Handika ny lisitra</string>
+    <string name="desc_qr_code">Kaody QR</string>
+    <string name="desc_scan_qr">Hitady na handray kaody QR</string>
+    <string name="desc_print_qr">Hanonta na hamoaka PDF QR</string>
+    <string name="desc_share_qr">Hizara kaody QR</string>
+    <string name="desc_edit_qty">Hanova ny isa</string>
 </resources>

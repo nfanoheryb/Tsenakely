@@ -177,6 +177,9 @@ fun TsenakelyApp(
                             onAddProduct = { product -> viewModel.addProductToCart(product) },
                             onDecrementProduct = { pid -> viewModel.decrementProductFromCart(pid) },
                             onUpdateCartQty = viewModel::updateCartLineQuantity,
+                            onSetCartQty = viewModel::setCartLineQuantity,
+                            onSetProductCartQty = viewModel::setProductCartQuantity,
+                            onFindProductByCode = viewModel::findProductByScannedCode,
                             onAddCustomItem = viewModel::addCustomCartItem,
                             onClearCart = viewModel::clearCart,
                             onCheckout = viewModel::checkoutCart,
@@ -199,6 +202,7 @@ fun TsenakelyApp(
                             onRestockProduct = viewModel::restockProduct,
                             onDeleteProduct = viewModel::deleteProduct,
                             onLoadSampleCatalog = viewModel::loadSampleCatalog,
+                            onFindProductByCode = viewModel::findProductByScannedCode,
                             onNotify = viewModel::notifyMessage
                         )
 

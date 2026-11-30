@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ShoppingBasket
@@ -94,6 +96,9 @@ fun PosScreen(
     onAddProduct: (ProductEntity) -> Unit,
     onDecrementProduct: (Long) -> Unit,
     onUpdateCartQty: (String, Double) -> Unit,
+    onSetCartQty: (String, Double) -> Unit,
+    onSetProductCartQty: (ProductEntity, Double) -> Unit,
+    onFindProductByCode: (String) -> ProductEntity?,
     onAddCustomItem: (String, Long) -> Unit,
     onClearCart: () -> Unit,
     onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String) -> Unit,
@@ -106,7 +111,10 @@ fun PosScreen(
     var showCartSheet by remember { mutableStateOf(false) }
     var showQuickSaleDialog by remember { mutableStateOf(false) }
     var showRestockSheet by remember { mutableStateOf(false) }
+    var showPosQrScanner by remember { mutableStateOf(false) }
+    var lastScannedFeedback by remember { mutableStateOf<String?>(null) }
     var restockTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var editingProductQtyTarget by remember { mutableStateOf<ProductEntity?>(null) }
 
     val filteredProducts = remember(
         uiState.products,
@@ -248,12 +256,33 @@ fun PosScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    TsenakelySearchField(
-                        value = uiState.posSearchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = "Hitady entana amidy...",
-                        testTag = "pos_search_input"
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TsenakelySearchField(
+                            value = uiState.posSearchQuery,
+                            onValueChange = onSearchChange,
+                            placeholder = "Hitady entana amidy...",
+                            testTag = "pos_search_input",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalIconButton(
+                            onClick = {
+                                lastScannedFeedback = null
+                                showPosQrScanner = true
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .testTag("pos_scan_qr_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = stringResource(R.string.desc_scan_qr)
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
                     val categories = listOf(ProductCategories.ALL) + ProductCategories.LIST
@@ -320,6 +349,7 @@ fun PosScreen(
                                     inCartQty = inCartQty,
                                     onAdd = { onAddProduct(product) },
                                     onRemove = { onDecrementProduct(product.id) },
+                                    onEditQty = { editingProductQtyTarget = product },
                                     onOutOfStockTap = { restockTarget = product }
                                 )
                             }
@@ -404,6 +434,7 @@ fun PosScreen(
                         cartTotalAr = uiState.cartTotalAr,
                         customers = uiState.customers,
                         onUpdateCartQty = onUpdateCartQty,
+                        onSetCartQty = onSetCartQty,
                         onClearCart = onClearCart,
                         onCheckout = onCheckout,
                         modifier = Modifier
@@ -426,6 +457,7 @@ fun PosScreen(
                 cartTotalAr = uiState.cartTotalAr,
                 customers = uiState.customers,
                 onUpdateCartQty = onUpdateCartQty,
+                onSetCartQty = onSetCartQty,
                 onClearCart = {
                     onClearCart()
                     showCartSheet = false
@@ -448,6 +480,44 @@ fun PosScreen(
             onConfirm = { label, amount ->
                 onAddCustomItem(label, amount)
                 showQuickSaleDialog = false
+            }
+        )
+    }
+
+    if (showPosQrScanner) {
+        QrScannerDialog(
+            title = "Scanner QR (Varotra)",
+            subtitle = "Tondroy ny QR Code amin'ny entana mba hampidirana azy ho azy ao anaty harona.",
+            lastScannedFeedback = lastScannedFeedback,
+            onScanned = { code ->
+                val product = onFindProductByCode(code)
+                if (product == null) {
+                    lastScannedFeedback = "Tsy hita ny kaody: $code"
+                } else if (product.stockQty <= 0.0) {
+                    lastScannedFeedback = "Lany tahiry: ${product.name}"
+                    showPosQrScanner = false
+                    restockTarget = product
+                } else {
+                    onAddProduct(product)
+                    lastScannedFeedback = "Nampidirina: ${product.name} (${Formatters.formatAriary(product.sellPriceAr)})"
+                }
+            },
+            onDismiss = { showPosQrScanner = false }
+        )
+    }
+
+    editingProductQtyTarget?.let { product ->
+        val currentQty = cartQtyByProductId[product.id] ?: 1.0
+        EditCartQtyDialog(
+            itemName = product.name,
+            unit = product.unit,
+            unitPriceAr = product.sellPriceAr,
+            currentQty = currentQty,
+            maxAvailableStock = product.stockQty,
+            onDismiss = { editingProductQtyTarget = null },
+            onConfirm = { newQty ->
+                onSetProductCartQty(product, newQty)
+                editingProductQtyTarget = null
             }
         )
     }
@@ -479,6 +549,7 @@ private fun PosProductCard(
     inCartQty: Double,
     onAdd: () -> Unit,
     onRemove: () -> Unit,
+    onEditQty: () -> Unit,
     onOutOfStockTap: () -> Unit
 ) {
     val isOut = product.stockQty <= 0.0
@@ -606,11 +677,19 @@ private fun PosProductCard(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        Text(
-                            text = Formatters.formatQty(inCartQty),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Surface(
+                            onClick = onEditQty,
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.testTag("pos_card_edit_qty_${product.id}")
+                        ) {
+                            Text(
+                                text = Formatters.formatQty(inCartQty),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -624,6 +703,7 @@ private fun CheckoutCartContent(
     cartTotalAr: Long,
     customers: List<CustomerEntity>,
     onUpdateCartQty: (String, Double) -> Unit,
+    onSetCartQty: (String, Double) -> Unit,
     onClearCart: () -> Unit,
     onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String) -> Unit,
     modifier: Modifier = Modifier
@@ -634,6 +714,7 @@ private fun CheckoutCartContent(
     var useNewCustomer by remember { mutableStateOf(customers.isEmpty()) }
     var newCustomerName by remember { mutableStateOf("") }
     var newCustomerPhone by remember { mutableStateOf("") }
+    var editingCartLine by remember { mutableStateOf<CartLine?>(null) }
 
     Column(modifier = modifier) {
         Row(
@@ -692,6 +773,7 @@ private fun CheckoutCartContent(
         ) {
             items(cart, key = { it.key }) { line ->
                 Surface(
+                    onClick = { editingCartLine = line },
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
                 ) {
@@ -717,7 +799,7 @@ private fun CheckoutCartContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = { onUpdateCartQty(line.key, -1.0) },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Remove,
@@ -725,13 +807,33 @@ private fun CheckoutCartContent(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Text(
-                                text = Formatters.formatQty(line.quantity),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
+                            Surface(
+                                onClick = { editingCartLine = line },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.testTag("cart_qty_edit_${line.key}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = Formatters.formatQty(line.quantity),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = stringResource(R.string.desc_edit_qty),
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { onUpdateCartQty(line.key, 1.0) },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -740,6 +842,7 @@ private fun CheckoutCartContent(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = Formatters.formatAriary(line.lineTotalAr),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -948,6 +1051,121 @@ private fun CheckoutCartContent(
             )
         }
     }
+
+    editingCartLine?.let { target ->
+        EditCartQtyDialog(
+            itemName = target.name,
+            unit = target.unit,
+            unitPriceAr = target.unitPriceAr,
+            currentQty = target.quantity,
+            maxAvailableStock = target.maxAvailableStock,
+            onDismiss = { editingCartLine = null },
+            onConfirm = { newQty ->
+                onSetCartQty(target.key, newQty)
+                editingCartLine = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditCartQtyDialog(
+    itemName: String,
+    unit: String,
+    unitPriceAr: Long,
+    currentQty: Double,
+    maxAvailableStock: Double?,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    var qtyText by remember { mutableStateOf(Formatters.formatQty(currentQty)) }
+    val parsedQty = qtyText.toDoubleOrNull() ?: 0.0
+    val exceedsStock = maxAvailableStock != null && parsedQty > maxAvailableStock
+    val previewTotal = (unitPriceAr * parsedQty).toLong()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Isan'ny $itemName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (maxAvailableStock != null) {
+                    Text(
+                        text = "Tahiry sisa: ${Formatters.formatQty(maxAvailableStock, unit)} • ${Formatters.formatAriary(unitPriceAr)} / $unit",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedTextField(
+                    value = qtyText,
+                    onValueChange = { raw ->
+                        val cleaned = raw.replace(',', '.')
+                        if (cleaned.count { it == '.' } <= 1) {
+                            qtyText = cleaned.filter { it.isDigit() || it == '.' }
+                        }
+                    },
+                    label = { Text("Soraty ny isa ($unit)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    isError = exceedsStock,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_qty_input")
+                )
+                if (exceedsStock && maxAvailableStock != null) {
+                    Text(
+                        text = "Mihoatra ny tahiry (${Formatters.formatQty(maxAvailableStock, unit)} ihany no sisa).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(5, 10, 12, 20, 25, 50)) { preset ->
+                        AssistChip(
+                            onClick = { qtyText = preset.toString() },
+                            label = { Text("$preset") }
+                        )
+                    }
+                }
+                if (parsedQty > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Fitambarany",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = Formatters.formatAriary(previewTotal),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(parsedQty) },
+                enabled = qtyText.isNotBlank() && parsedQty >= 0.0,
+                modifier = Modifier.testTag("edit_qty_confirm")
+            ) {
+                Text(if (parsedQty <= 0.0) "Esory" else "Raikitra")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Aoka ihany")
+            }
+        }
+    )
 }
 
 @Composable

@@ -40,6 +40,7 @@ object BackupJsonCodec {
                         put("sellPriceAr", p.sellPriceAr)
                         put("stockQty", p.stockQty)
                         put("minStockAlert", p.minStockAlert)
+                        put("qrCode", p.qrCode)
                         put("updatedAt", p.updatedAt)
                     })
                 }
@@ -136,6 +137,7 @@ object BackupJsonCodec {
                         sellPriceAr = o.getLong("sellPriceAr"),
                         stockQty = o.getDouble("stockQty"),
                         minStockAlert = o.optDouble("minStockAlert", 5.0),
+                        qrCode = o.optString("qrCode", ""),
                         updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
                     )
                 )

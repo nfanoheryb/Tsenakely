@@ -43,6 +43,11 @@ object Formatters {
         return if (unit.isBlank()) qtyStr else "$qtyStr $unit"
     }
 
+    fun formatPercent(value: Double): String {
+        val safe = if (value.isNaN() || value.isInfinite()) 0.0 else value
+        return "${decimalFormat.format((safe * 10.0).roundToLong() / 10.0)}%"
+    }
+
     fun formatTime(timestamp: Long): String = timeFormat.format(Date(timestamp))
 
     fun formatDateTime(timestamp: Long): String = dateTimeFormat.format(Date(timestamp))
@@ -51,6 +56,9 @@ object Formatters {
 
     fun suggestedBackupFileName(now: Long = System.currentTimeMillis()): String =
         "tsenakely_tahiry_${backupFileDateFormat.format(Date(now))}.json"
+
+    fun suggestedQrPdfFileName(now: Long = System.currentTimeMillis()): String =
+        "tsenakely_qr_${backupFileDateFormat.format(Date(now))}.pdf"
 
     fun formatMalagasyDayLabel(timestamp: Long): String {
         val cal = Calendar.getInstance().apply { timeInMillis = timestamp }

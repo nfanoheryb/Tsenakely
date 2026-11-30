@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -80,17 +83,23 @@ fun InventoryScreen(
         costPriceAr: Long,
         sellPriceAr: Long,
         stockQty: Double,
-        minStockAlert: Double
+        minStockAlert: Double,
+        qrCode: String
     ) -> Unit,
     onRestockProduct: (productId: Long, addedQty: Double) -> Unit,
     onDeleteProduct: (productId: Long) -> Unit,
     onLoadSampleCatalog: () -> Unit,
+    onFindProductByCode: (String) -> ProductEntity?,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showAddEditDialog by remember { mutableStateOf(false) }
     var showRestockSheet by remember { mutableStateOf(false) }
+    var showBatchQrDialog by remember { mutableStateOf(false) }
+    var showInventoryScanner by remember { mutableStateOf(false) }
+    var lastScanMsg by remember { mutableStateOf<String?>(null) }
+    var qrProductTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var restockTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProductEntity?>(null) }
 
@@ -139,34 +148,50 @@ fun InventoryScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
-                FilledTonalButton(
-                    onClick = { showRestockSheet = true },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("open_out_of_stock_list_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = if (uiState.lowStockCount > 0) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors()
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAddCheck,
-                        contentDescription = stringResource(R.string.desc_out_of_stock_list),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (uiState.lowStockCount > 0) {
-                            "Lany (${uiState.lowStockCount})"
+                    FilledTonalIconButton(
+                        onClick = { showBatchQrDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("inventory_qr_tools_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = stringResource(R.string.desc_qr_code)
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { showRestockSheet = true },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_out_of_stock_list_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = if (uiState.lowStockCount > 0) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
                         } else {
-                            "Lisitry ny lany"
+                            ButtonDefaults.filledTonalButtonColors()
                         }
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAddCheck,
+                            contentDescription = stringResource(R.string.desc_out_of_stock_list),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.lowStockCount > 0) {
+                                "Lany (${uiState.lowStockCount})"
+                            } else {
+                                "Lisitry ny lany"
+                            }
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -287,6 +312,7 @@ fun InventoryScreen(
                     items(filteredProducts, key = { it.id }) { product ->
                         InventoryProductCard(
                             product = product,
+                            onQrClick = { qrProductTarget = product },
                             onRestockClick = { restockTarget = product },
                             onEditClick = {
                                 editingProduct = product
@@ -322,7 +348,7 @@ fun InventoryScreen(
         AddEditProductDialog(
             initial = editingProduct,
             onDismiss = { showAddEditDialog = false },
-            onConfirm = { name, category, unit, cost, sell, qty, minAlert ->
+            onConfirm = { name, category, unit, cost, sell, qty, minAlert, qrCode ->
                 onSaveProduct(
                     editingProduct?.id ?: 0L,
                     name,
@@ -331,10 +357,49 @@ fun InventoryScreen(
                     cost,
                     sell,
                     qty,
-                    minAlert
+                    minAlert,
+                    qrCode
                 )
                 showAddEditDialog = false
             }
+        )
+    }
+
+    if (showBatchQrDialog) {
+        BatchQrToolsDialog(
+            products = uiState.products,
+            onOpenScanner = {
+                lastScanMsg = null
+                showInventoryScanner = true
+            },
+            onDismiss = { showBatchQrDialog = false },
+            onNotify = onNotify
+        )
+    }
+
+    if (showInventoryScanner) {
+        QrScannerDialog(
+            title = "Hitady entana (QR)",
+            subtitle = "Tondroy ny QR Code eo amin'ny entana mba hijerena na hanampiana tahiry.",
+            lastScannedFeedback = lastScanMsg,
+            onScanned = { code ->
+                val found = onFindProductByCode(code)
+                if (found != null) {
+                    showInventoryScanner = false
+                    restockTarget = found
+                } else {
+                    lastScanMsg = "Tsy hita ao amin'ny tahiry: $code"
+                }
+            },
+            onDismiss = { showInventoryScanner = false }
+        )
+    }
+
+    qrProductTarget?.let { target ->
+        ProductQrDialog(
+            product = target,
+            onDismiss = { qrProductTarget = null },
+            onNotify = onNotify
         )
     }
 
@@ -385,6 +450,7 @@ fun InventoryScreen(
 @Composable
 private fun InventoryProductCard(
     product: ProductEntity,
+    onQrClick: () -> Unit,
     onRestockClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit
@@ -393,6 +459,7 @@ private fun InventoryProductCard(
     val isOut = product.stockQty <= 0.0
     val isLow = !isOut && product.stockQty <= product.minStockAlert
     val marginAr = product.sellPriceAr - product.costPriceAr
+    val marginPct = if (product.sellPriceAr > 0L) marginAr * 100.0 / product.sellPriceAr else 0.0
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -438,40 +505,59 @@ private fun InventoryProductCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${product.category} • / ${product.unit}",
+                            text = "${product.category} • / ${product.unit} • ${product.effectiveQrCode()}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onQrClick) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.desc_more_options)
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = stringResource(R.string.desc_qr_code),
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Hanova") },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onEditClick()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Hamafa") },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onDeleteClick()
-                            }
-                        )
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.desc_more_options)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Kaody QR (Imprimer)") },
+                                leadingIcon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onQrClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Hanova") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Hamafa") },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -488,7 +574,7 @@ private fun InventoryProductCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Nividianana: ${Formatters.formatAriary(product.costPriceAr)}  •  Tombony: ${Formatters.formatAriary(marginAr)}",
+                        text = "Nividianana: ${Formatters.formatAriary(product.costPriceAr)}  •  Tombony: ${Formatters.formatAriary(marginAr)} (${Formatters.formatPercent(marginPct)})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -557,7 +643,8 @@ private fun AddEditProductDialog(
         cost: Long,
         sell: Long,
         qty: Double,
-        minAlert: Double
+        minAlert: Double,
+        qrCode: String
     ) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -571,6 +658,8 @@ private fun AddEditProductDialog(
     var alertText by remember {
         mutableStateOf(initial?.let { Formatters.formatQty(it.minStockAlert) } ?: "5")
     }
+    var qrCodeText by remember { mutableStateOf(initial?.qrCode ?: "") }
+    var showCodeScanner by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -663,6 +752,32 @@ private fun AddEditProductDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = qrCodeText,
+                        onValueChange = { qrCodeText = it },
+                        label = { Text("Kaody QR / Barcode (tsy voatery)") },
+                        placeholder = {
+                            Text(if (initial != null) "Ohatra: TSK-${initial.id}" else "Mamokatra ho azy")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalIconButton(
+                        onClick = { showCodeScanner = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = stringResource(R.string.desc_scan_qr)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -671,7 +786,7 @@ private fun AddEditProductDialog(
             val qty = stockText.toDoubleOrNull() ?: 0.0
             val alert = alertText.toDoubleOrNull() ?: 5.0
             Button(
-                onClick = { onConfirm(name, category, unit, cost, sell, qty, alert) },
+                onClick = { onConfirm(name, category, unit, cost, sell, qty, alert, qrCodeText) },
                 enabled = name.isNotBlank() && sell > 0L,
                 modifier = Modifier.testTag("save_product_confirm")
             ) {
@@ -684,4 +799,16 @@ private fun AddEditProductDialog(
             }
         }
     )
+
+    if (showCodeScanner) {
+        QrScannerDialog(
+            title = "Handray kaody entana",
+            subtitle = "Tondroy ny Barcode na QR eo amin'ny fonon'ny entana.",
+            onScanned = { scanned ->
+                qrCodeText = scanned
+                showCodeScanner = false
+            },
+            onDismiss = { showCodeScanner = false }
+        )
+    }
 }
