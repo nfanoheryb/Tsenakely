@@ -31,16 +31,22 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.viewmodel.ShopTab
@@ -93,11 +99,36 @@ fun TsenakelyApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var addProductSignal by remember { mutableIntStateOf(0) }
+    var showLicenseSettings by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshLicense()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    if (!uiState.licenseState.isUnlocked) {
+        LicenseGateScreen(
+            licenseState = uiState.licenseState,
+            onActivateCode = viewModel::activateLicenseCode,
+            onExportBackupUri = { uri -> viewModel.exportBackupToUri(context.contentResolver, uri) },
+            onRefreshClock = viewModel::refreshLicense,
+            modifier = modifier
+        )
+        return
     }
 
     // Support predictive/system Back when on non-POS tabs
@@ -189,7 +220,9 @@ fun TsenakelyApp(
                             },
                             onLoadSampleCatalog = viewModel::loadSampleCatalog,
                             onRestockProduct = viewModel::restockProduct,
-                            onNotify = viewModel::notifyMessage
+                            onNotify = viewModel::notifyMessage,
+                            onOpenLicenseSettings = { showLicenseSettings = true },
+                            onDismissLastReceipt = viewModel::dismissLastCompletedReceipt
                         )
 
                         ShopTab.INVENTORY -> InventoryScreen(
@@ -218,26 +251,37 @@ fun TsenakelyApp(
                         )
 
                         ShopTab.REPORTS -> {
-                            val contentResolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
                             ReportsScreen(
                                 uiState = uiState,
                                 onPeriodModeChange = viewModel::setReportPeriodMode,
                                 onShiftPeriod = viewModel::shiftReportPeriod,
                                 onPickDateMillis = viewModel::setReportAnchorMillis,
                                 onJumpToToday = viewModel::jumpReportToToday,
-                                onExportBackupUri = { uri -> viewModel.exportBackupToUri(contentResolver, uri) },
-                                onInspectBackupUri = { uri -> viewModel.inspectBackupFromUri(contentResolver, uri) },
+                                onExportBackupUri = { uri -> viewModel.exportBackupToUri(context.contentResolver, uri) },
+                                onInspectBackupUri = { uri -> viewModel.inspectBackupFromUri(context.contentResolver, uri) },
                                 onConfirmRestoreBackup = viewModel::confirmRestoreBackup,
                                 onDismissRestoreBackup = viewModel::dismissPendingRestore,
                                 onVoidSale = viewModel::voidSale,
                                 onAddExpense = viewModel::addExpense,
-                                onDeleteExpense = viewModel::deleteExpense
+                                onDeleteExpense = viewModel::deleteExpense,
+                                onOpenLicenseSettings = { showLicenseSettings = true },
+                                onNotify = viewModel::notifyMessage
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showLicenseSettings) {
+        LicenseSettingsDialog(
+            licenseState = uiState.licenseState,
+            onUpdateShopName = viewModel::updateShopName,
+            onActivateCode = viewModel::activateLicenseCode,
+            onNotify = viewModel::notifyMessage,
+            onDismiss = { showLicenseSettings = false }
+        )
     }
 }
 

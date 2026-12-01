@@ -28,4 +28,10 @@
     <string name="desc_print_qr">Hanonta na hamoaka PDF QR</string>
     <string name="desc_share_qr">Hizara kaody QR</string>
     <string name="desc_edit_qty">Hanova ny isa</string>
+    <string name="desc_copy_id">Handika ny ID fitaovana</string>
+    <string name="desc_share_id">Handefa ny ID fitaovana</string>
+    <string name="desc_paste_code">Hametaka kaody</string>
+    <string name="desc_license_settings">Lisansa sy anaran\'ny tsena</string>
+    <string name="desc_print_receipt">Hanonta rosia Bluetooth</string>
+    <string name="desc_bluetooth_settings">Fandrindrana Bluetooth</string>
 </resources>

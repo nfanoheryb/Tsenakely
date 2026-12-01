@@ -34,9 +34,11 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -84,11 +86,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.backup.ShopBackupData
+import com.example.data.licensing.LicenseStatus
 import com.example.data.local.ExpenseCategories
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.PaymentMethods
 import com.example.data.local.SaleWithItems
 import com.example.ui.model.Formatters
+import com.example.ui.print.ReceiptData
 import com.example.ui.viewmodel.ProductPeriodStat
 import com.example.ui.viewmodel.ReportPeriodMode
 import com.example.ui.viewmodel.ShopUiState
@@ -108,14 +112,17 @@ fun ReportsScreen(
     onVoidSale: (SaleWithItems) -> Unit,
     onAddExpense: (title: String, category: String, amountAr: Long) -> Unit,
     onDeleteExpense: (Long) -> Unit,
+    onOpenLicenseSettings: () -> Unit,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Varotra, 1 = Fandaniana
+    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Varotra, 1 = Isan-jato, 2 = Fandaniana
     var showAddExpenseDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var saleToVoid by remember { mutableStateOf<SaleWithItems?>(null) }
+    var receiptToPrint by remember { mutableStateOf<ReceiptData?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -184,6 +191,70 @@ fun ReportsScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Fandaniana")
                     }
+                }
+            }
+        }
+
+        // Shop Name & License Banner
+        item {
+            val lic = uiState.licenseState
+            Surface(
+                onClick = onOpenLicenseSettings,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("reports_license_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = stringResource(R.string.desc_license_settings),
+                            tint = if (lic.status == LicenseStatus.PERMANENT_ACTIVE) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "${lic.shopName} • ${lic.planLabel}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subText = if (lic.status == LicenseStatus.PERMANENT_ACTIVE) {
+                                "ID: ${lic.deviceId} • Lisansa feno"
+                            } else {
+                                "ID: ${lic.deviceId} • ${lic.daysRemaining} andro sisa"
+                            }
+                            Text(
+                                text = subText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Ovay",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -506,6 +577,12 @@ fun ReportsScreen(
                 items(report.filteredSales, key = { it.sale.id }) { saleWithItems ->
                     SaleHistoryCard(
                         saleWithItems = saleWithItems,
+                        onPrintClick = {
+                            receiptToPrint = ReceiptData.fromSaleWithItems(
+                                saleWithItems = saleWithItems,
+                                shopName = uiState.licenseState.shopName
+                            )
+                        },
                         onVoidClick = { saleToVoid = saleWithItems }
                     )
                 }
@@ -678,6 +755,17 @@ fun ReportsScreen(
             }
         )
     }
+
+    receiptToPrint?.let { receipt ->
+        BluetoothPrintDialog(
+            receipt = receipt,
+            onDismiss = { receiptToPrint = null },
+            onPrintSuccess = { msg ->
+                receiptToPrint = null
+                onNotify(msg)
+            }
+        )
+    }
 }
 
 @Composable
@@ -801,6 +889,7 @@ private fun ConfirmRestoreBackupDialog(
 @Composable
 private fun SaleHistoryCard(
     saleWithItems: SaleWithItems,
+    onPrintClick: () -> Unit,
     onVoidClick: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -909,16 +998,31 @@ private fun SaleHistoryCard(
                         Text(
                             text = "Tombony: ${Formatters.formatAriary(sale.estimatedProfitAr)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = onVoidClick) {
-                            Icon(
-                                imageVector = Icons.Rounded.Restore,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Foano ny varotra")
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(
+                                onClick = onPrintClick,
+                                modifier = Modifier.testTag("sale_history_print_${sale.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Print,
+                                    contentDescription = stringResource(R.string.desc_print_receipt),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Imprimer")
+                            }
+                            TextButton(onClick = onVoidClick) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Foano")
+                            }
                         }
                     }
                 }

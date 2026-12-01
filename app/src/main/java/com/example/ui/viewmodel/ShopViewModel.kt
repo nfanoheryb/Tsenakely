@@ -17,8 +17,13 @@ import com.example.data.local.ProductEntity
 import com.example.data.local.SaleEntity
 import com.example.data.local.SaleItemEntity
 import com.example.data.local.SaleWithItems
+import com.example.data.licensing.ActivationResult
+import com.example.data.licensing.LicenseManager
+import com.example.data.licensing.LicenseUiState
 import com.example.data.repository.ShopRepository
 import com.example.ui.model.Formatters
+import com.example.ui.print.ReceiptData
+import com.example.ui.print.ReceiptLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -141,7 +146,9 @@ data class ShopUiState(
     val totalDebtAr: Long = 0L,
     val lowStockCount: Int = 0,
     val outOfStockCount: Int = 0,
-    val totalInventoryValueAr: Long = 0L
+    val totalInventoryValueAr: Long = 0L,
+    val licenseState: LicenseUiState = LicenseUiState(),
+    val lastCompletedReceipt: ReceiptData? = null
 ) {
     val cartTotalAr: Long get() = cart.sumOf { it.lineTotalAr }
     val cartItemCount: Int get() = cart.size
@@ -163,12 +170,17 @@ private data class FilterState(
     val reportAnchorMillis: Long = System.currentTimeMillis()
 )
 
-class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
+class ShopViewModel(
+    private val repository: ShopRepository,
+    private val licenseManager: LicenseManager? = null
+) : ViewModel() {
 
     private val filterState = MutableStateFlow(FilterState())
     private val cartLines = MutableStateFlow<List<CartLine>>(emptyList())
     private val selectedCustomerId = MutableStateFlow<Long?>(null)
     private val pendingRestoreBackup = MutableStateFlow<ShopBackupData?>(null)
+    private val fallbackLicenseState = MutableStateFlow(LicenseUiState())
+    private val lastCompletedReceipt = MutableStateFlow<ReceiptData?>(null)
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -201,8 +213,10 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
 
     val uiState: StateFlow<ShopUiState> = combine(
         dataBundle,
-        selectionBundle
-    ) { data, selection ->
+        selectionBundle,
+        licenseManager?.state ?: fallbackLicenseState,
+        lastCompletedReceipt
+    ) { data, selection, licenseState, latestReceipt ->
         val now = System.currentTimeMillis()
         val todaySales = data.sales.filter { Formatters.isToday(it.sale.createdAt) }
         val todayCashSales = todaySales
@@ -343,13 +357,38 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
             totalDebtAr = totalDebt,
             lowStockCount = lowStock,
             outOfStockCount = outOfStock,
-            totalInventoryValueAr = invValue
+            totalInventoryValueAr = invValue,
+            licenseState = licenseState,
+            lastCompletedReceipt = latestReceipt
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = ShopUiState()
+        initialValue = ShopUiState(
+            licenseState = licenseManager?.state?.value ?: LicenseUiState()
+        )
     )
+
+    fun refreshLicense() {
+        licenseManager?.refreshStatus()
+    }
+
+    fun activateLicenseCode(rawCode: String): ActivationResult {
+        val manager = licenseManager ?: return ActivationResult(false, "Tsy misy rafitra lisansa.")
+        val result = manager.activateCode(rawCode)
+        if (result.success) {
+            _messages.tryEmit(result.message)
+        }
+        return result
+    }
+
+    fun updateShopName(name: String) {
+        licenseManager?.updateShopName(name)
+    }
+
+    fun dismissLastCompletedReceipt() {
+        lastCompletedReceipt.value = null
+    }
 
     fun selectTab(tab: ShopTab) {
         filterState.update { it.copy(activeTab = tab) }
@@ -626,7 +665,8 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
         paymentMethod: String,
         customerId: Long? = null,
         newCustomerName: String? = null,
-        newCustomerPhone: String = ""
+        newCustomerPhone: String = "",
+        cashGivenAr: Long? = null
     ) {
         val currentCart = cartLines.value
         if (currentCart.isEmpty()) return
@@ -641,6 +681,12 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
                 val profitAr = currentCart.sumOf { it.lineProfitAr }
                 val summaryText = currentCart.joinToString(", ") { line ->
                     "${line.name} x${Formatters.formatQty(line.quantity)}"
+                }
+                val resolvedCustomerName = if (paymentMethod == PaymentMethods.CREDIT) {
+                    newCustomerName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: customerId?.let { cid -> uiState.value.customers.firstOrNull { it.id == cid }?.name }
+                } else {
+                    null
                 }
                 val sale = SaleEntity(
                     totalAr = totalAr,
@@ -661,11 +707,29 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
                         costPriceAr = line.costPriceAr
                     )
                 }
-                repository.recordSale(
+                val savedSaleId = repository.recordSale(
                     sale = sale,
                     items = saleItems,
                     newCustomerName = newCustomerName,
                     newCustomerPhone = newCustomerPhone
+                )
+                lastCompletedReceipt.value = ReceiptData(
+                    saleId = savedSaleId,
+                    shopName = uiState.value.licenseState.shopName,
+                    createdAt = sale.createdAt,
+                    paymentMethod = paymentMethod,
+                    customerName = resolvedCustomerName,
+                    items = currentCart.map { line ->
+                        ReceiptLine(
+                            name = line.name,
+                            unit = line.unit,
+                            quantity = line.quantity,
+                            unitPriceAr = line.unitPriceAr,
+                            lineTotalAr = line.lineTotalAr
+                        )
+                    },
+                    totalAr = totalAr,
+                    cashGivenAr = if (paymentMethod == PaymentMethods.CASH) cashGivenAr else null
                 )
                 cartLines.value = emptyList()
                 val msg = if (paymentMethod == PaymentMethods.CREDIT) {
@@ -892,11 +956,14 @@ class ShopViewModel(private val repository: ShopRepository) : ViewModel() {
     )
 
     companion object {
-        fun provideFactory(repository: ShopRepository): ViewModelProvider.Factory =
+        fun provideFactory(
+            repository: ShopRepository,
+            licenseManager: LicenseManager? = null
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ShopViewModel(repository) as T
+                    return ShopViewModel(repository, licenseManager) as T
                 }
             }
     }

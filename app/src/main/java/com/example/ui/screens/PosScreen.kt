@@ -33,10 +33,13 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Remove
@@ -79,11 +82,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.licensing.LicenseStatus
+import com.example.data.licensing.LicenseUiState
 import com.example.data.local.CustomerEntity
 import com.example.data.local.PaymentMethods
 import com.example.data.local.ProductCategories
 import com.example.data.local.ProductEntity
 import com.example.ui.model.Formatters
+import com.example.ui.print.BluetoothReceiptPrinter
+import com.example.ui.print.ReceiptData
 import com.example.ui.viewmodel.CartLine
 import com.example.ui.viewmodel.ShopUiState
 
@@ -101,11 +108,13 @@ fun PosScreen(
     onFindProductByCode: (String) -> ProductEntity?,
     onAddCustomItem: (String, Long) -> Unit,
     onClearCart: () -> Unit,
-    onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String) -> Unit,
+    onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String, cashGivenAr: Long?) -> Unit,
     onGoToAddProduct: () -> Unit,
     onLoadSampleCatalog: () -> Unit,
     onRestockProduct: (productId: Long, addedQty: Double) -> Unit,
     onNotify: (String) -> Unit,
+    onOpenLicenseSettings: () -> Unit,
+    onDismissLastReceipt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCartSheet by remember { mutableStateOf(false) }
@@ -115,6 +124,7 @@ fun PosScreen(
     var lastScannedFeedback by remember { mutableStateOf<String?>(null) }
     var restockTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var editingProductQtyTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var printingReceipt by remember { mutableStateOf<ReceiptData?>(null) }
 
     val filteredProducts = remember(
         uiState.products,
@@ -159,10 +169,17 @@ fun PosScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val titleText = if (uiState.licenseState.shopName == LicenseUiState.DEFAULT_SHOP_NAME) {
+                                "Tsenakely Caisse"
+                            } else {
+                                uiState.licenseState.shopName
+                            }
                             Text(
-                                text = "Tsenakely Caisse",
+                                text = titleText,
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Anio: ${Formatters.formatAriary(uiState.dailySummary.todayTotalSalesAr)} (${uiState.dailySummary.todaySalesCount} varotra)",
@@ -185,6 +202,134 @@ fun PosScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Varotra tsotra")
+                        }
+                    }
+
+                    if (uiState.licenseState.status != LicenseStatus.PERMANENT_ACTIVE) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val lic = uiState.licenseState
+                        val isUrgent = lic.daysRemaining <= 2
+                        Surface(
+                            onClick = onOpenLicenseSettings,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isUrgent) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pos_license_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Key,
+                                        contentDescription = stringResource(R.string.desc_license_settings),
+                                        tint = if (isUrgent) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${lic.planLabel}: ${lic.daysRemaining} andro sisa • ID: ${lic.deviceId}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isUrgent) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "Kaody",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isUrgent) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    uiState.lastCompletedReceipt?.let { receipt ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pos_print_last_receipt_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Rosia #${receipt.saleId} • ${Formatters.formatAriary(receipt.totalAr)}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { printingReceipt = receipt },
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .testTag("pos_print_bluetooth_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Print,
+                                        contentDescription = stringResource(R.string.desc_print_receipt),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Imprimer")
+                                }
+                                IconButton(
+                                    onClick = onDismissLastReceipt,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Aoka ihany",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -280,6 +425,20 @@ fun PosScreen(
                             Icon(
                                 imageVector = Icons.Rounded.QrCodeScanner,
                                 contentDescription = stringResource(R.string.desc_scan_qr)
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                printingReceipt = uiState.lastCompletedReceipt
+                                    ?: ReceiptData.sampleTestReceipt(uiState.licenseState.shopName)
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .testTag("pos_printer_setup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Print,
+                                contentDescription = stringResource(R.string.desc_print_receipt)
                             )
                         }
                     }
@@ -462,8 +621,8 @@ fun PosScreen(
                     onClearCart()
                     showCartSheet = false
                 },
-                onCheckout = { method, customerId, newName, newPhone ->
-                    onCheckout(method, customerId, newName, newPhone)
+                onCheckout = { method, customerId, newName, newPhone, cashGivenAr ->
+                    onCheckout(method, customerId, newName, newPhone, cashGivenAr)
                     showCartSheet = false
                 },
                 modifier = Modifier
@@ -538,6 +697,17 @@ fun PosScreen(
             onConfirm = { added ->
                 onRestockProduct(target.id, added)
                 restockTarget = null
+            }
+        )
+    }
+
+    printingReceipt?.let { receipt ->
+        BluetoothPrintDialog(
+            receipt = receipt,
+            onDismiss = { printingReceipt = null },
+            onPrintSuccess = { msg ->
+                printingReceipt = null
+                onNotify(msg)
             }
         )
     }
@@ -705,7 +875,7 @@ private fun CheckoutCartContent(
     onUpdateCartQty: (String, Double) -> Unit,
     onSetCartQty: (String, Double) -> Unit,
     onClearCart: () -> Unit,
-    onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String) -> Unit,
+    onCheckout: (paymentMethod: String, customerId: Long?, newCustomerName: String?, newCustomerPhone: String, cashGivenAr: Long?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var paymentMethod by remember { mutableStateOf(PaymentMethods.CASH) }
@@ -1026,7 +1196,8 @@ private fun CheckoutCartContent(
                     paymentMethod,
                     if (useNewCustomer) null else selectedCustomerId,
                     if (useNewCustomer) newCustomerName else null,
-                    newCustomerPhone
+                    newCustomerPhone,
+                    if (paymentMethod == PaymentMethods.CASH) cashGivenText.toLongOrNull() else null
                 )
             },
             enabled = canSubmit,
