@@ -5,6 +5,9 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -43,9 +46,25 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Upload Tsenakely APK
+      - name: Prepare Tsenakely.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Tsenakely.apk
+
+      - name: Upload Tsenakely APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Tsenakely-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Tsenakely.apk
           if-no-files-found: error
+
+      - name: Publish Direct Download Link (GitHub Release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin latest
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest Tsenakely.apk --clobber
+            gh release edit latest --title "Tsenakely APK" --notes "Tsenakely APK farany (commit ${GITHUB_SHA::7})." --latest
+          else
+            gh release create latest Tsenakely.apk --title "Tsenakely APK" --notes "Tsenakely APK farany (commit ${GITHUB_SHA::7})." --latest
+          fi

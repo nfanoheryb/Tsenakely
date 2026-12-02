@@ -204,10 +204,11 @@
         <button class="btn btn-primary" type="button" onclick="savePrivateKey()">Tehirizo ato amin'ity telefaona ity</button>
       </div>
     </div>
-    <div id="keySavedBox" class="row hidden">
+    <div id="keySavedBox" class="row hidden" style="flex-wrap:wrap;">
+      <button id="exportStandaloneBtn" class="btn btn-secondary" type="button" onclick="downloadStandaloneHtml()">Tehirizo tsy mila Termux (.html)</button>
       <button class="btn btn-outline" type="button" onclick="toggleEditKey()">Hanova lakile</button>
     </div>
-    <span class="muted">Voatahiry eo an-toerana ao amin'ny navigateur ihany ny lakile miafina ary voamarin'ny lakile imasom-bahoaka ao amin'ny APK.</span>
+    <span class="muted">Voatahiry eo an-toerana ao amin'ny telefaoninao ihany ny lakile miafina. Tsindrio <strong>Tehirizo tsy mila Termux (.html)</strong> dia sokafy avy ao amin'ny <strong>Chrome &rarr; Téléchargements</strong> amin'ny manaraka.</span>
   </div>
 
   <!-- Code Generator Card -->
@@ -274,11 +275,15 @@ const EXPECTED_PUBLIC_KEY_SPKI_B64 =
 
 const STORAGE_KEY_PRIV = "tsenakely_owner_priv_v1";
 const STORAGE_KEY_HIST = "tsenakely_gen_history_v1";
+// Kept empty in the repository; filled only inside the user's private local export.
+const EMBEDDED_OWNER_KEY = "";
 
 let selectedPlan = 1;
 let selectedMaxUses = 1;
 let activePrivScalar = null;
+let activePrivRaw = "";
 let lastGeneratedCode = "";
+let pristineTemplateHtml = "";
 
 // --- Pure-JS SHA-256 ---
 function sha256(bytes) {
@@ -736,7 +741,7 @@ const QR = (() => {
   function drawToCanvas(canvas, text) {
     const grid = encodeMatrix(text);
     const N = grid.length;
-    const quiet = 3;
+    const quiet = 4;
     const total = N + quiet * 2;
     const scale = Math.max(4, Math.floor(220 / total));
     const px = total * scale;
@@ -775,12 +780,14 @@ function safeRemoveItem(key) {
 
 // --- App UI Logic ---
 function loadSavedKey() {
-  const saved = safeGetItem(STORAGE_KEY_PRIV);
+  const saved = safeGetItem(STORAGE_KEY_PRIV) || EMBEDDED_OWNER_KEY;
   const statusEl = document.getElementById("keyStatus");
   const inputBox = document.getElementById("keyInputBox");
   const savedBox = document.getElementById("keySavedBox");
+  const exportBtn = document.getElementById("exportStandaloneBtn");
   if (!saved) {
     activePrivScalar = null;
+    activePrivRaw = "";
     statusEl.className = "badge badge-err";
     statusEl.textContent = "Tsy mbola tafiditra ny lakile miafina.";
     inputBox.classList.remove("hidden");
@@ -790,6 +797,7 @@ function loadSavedKey() {
   const d = parsePrivateScalar(saved);
   if (!d || !verifyScalarMatchesApkPublicKey(d)) {
     activePrivScalar = null;
+    activePrivRaw = "";
     statusEl.className = "badge badge-err";
     statusEl.textContent = "Diso ny lakile miafina na tsy mifanaraka amin'ny APK.";
     inputBox.classList.remove("hidden");
@@ -797,10 +805,16 @@ function loadSavedKey() {
     return;
   }
   activePrivScalar = d;
+  activePrivRaw = saved.trim();
   statusEl.className = "badge badge-ok";
-  statusEl.textContent = "Lakile voamarina — Mifanaraka tsara amin'ny APK Tsenakely ✓";
+  statusEl.textContent = EMBEDDED_OWNER_KEY
+    ? "Lakile voamarina — Mandeha tsy mila Termux ✓"
+    : "Lakile voamarina — Mifanaraka tsara amin'ny APK Tsenakely ✓";
   inputBox.classList.add("hidden");
   savedBox.classList.remove("hidden");
+  if (exportBtn) {
+    exportBtn.classList.toggle("hidden", Boolean(EMBEDDED_OWNER_KEY));
+  }
 }
 
 function savePrivateKey() {
@@ -821,6 +835,31 @@ function savePrivateKey() {
 
 function toggleEditKey() {
   document.getElementById("keyInputBox").classList.toggle("hidden");
+}
+
+function downloadStandaloneHtml() {
+  if (!activePrivRaw || !pristineTemplateHtml) {
+    alert("Ampidiro aloha ny lakile miafina.");
+    return;
+  }
+  const marker = "const EMBEDDED_OWNER_" + 'KEY = "";';
+  if (!pristineTemplateHtml.includes(marker)) {
+    alert("Tsy nahomby ny fanomanana ny rakitra.");
+    return;
+  }
+  const customHtml = pristineTemplateHtml.replace(
+    marker,
+    "const EMBEDDED_OWNER_KEY = " + JSON.stringify(activePrivRaw) + ";"
+  );
+  const blob = new Blob([customHtml], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "tsenakely-mpamorona.html";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 function selectPlan(planCode, btn) {
@@ -907,18 +946,24 @@ function generateActivationCode() {
   });
 }
 
+function fallbackCopyText(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+  alert("Nadika ny kaody!");
+}
+
 function copyGeneratedCode() {
   if (!lastGeneratedCode) return;
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(lastGeneratedCode).then(() => alert("Nadika ny kaody!"));
+    navigator.clipboard.writeText(lastGeneratedCode)
+      .then(() => alert("Nadika ny kaody!"))
+      .catch(() => fallbackCopyText(lastGeneratedCode));
   } else {
-    const ta = document.createElement("textarea");
-    ta.value = lastGeneratedCode;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-    alert("Nadika ny kaody!");
+    fallbackCopyText(lastGeneratedCode);
   }
 }
 
@@ -959,6 +1004,7 @@ function escapeHtml(s) {
   }[c]));
 }
 
+pristineTemplateHtml = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 loadSavedKey();
 renderHistory();
 </script>
