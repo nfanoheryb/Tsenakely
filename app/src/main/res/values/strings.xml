@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Tsenakely</string>
+    <string name="nav_varotra">Varotra</string>
+    <string name="nav_entana">Entana</string>
+    <string name="nav_tatitra">Tatitra</string>
+    <string name="scan_qr">Scan QR</string>
+    <string name="sale_delete_expired">Tsy azo fafana intsony (dila 24 ora)</string>
+    <string name="developer_whatsapp_number">+261331602733</string>
+    <string name="apk_download_url">https://github.com/nfanoheryb/Tsenakely/releases/latest/download/Tsenakely.apk</string>
+</resources>
