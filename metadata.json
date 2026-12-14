@@ -1,0 +1,6 @@
+{
+  "name": "Tsenakely",
+  "description": "App fitantanana tsena sy varotra amin'ny QR Code ary rosia Bluetooth",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

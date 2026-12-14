@@ -1,0 +1,75 @@
+name: Build and Release Tsenakely APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Tsenakely & Keygen APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Tsenakely & TsenakelyKeygen APKs
+        run: ./gradlew :app:assembleDebug :keygenapp:assembleDebug
+
+      - name: Prepare release and keygen files
+        run: |
+          mkdir -p dist dist-keygen
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Tsenakely.apk
+          cp keygenapp/build/outputs/apk/debug/keygenapp-debug.apk dist-keygen/TsenakelyKeygen.apk
+          if [ -f keygen/Tsenakely-APK-QR.png ]; then
+            cp keygen/Tsenakely-APK-QR.png dist/Tsenakely-APK-QR.png
+          fi
+
+      - name: Upload Tsenakely APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tsenakely-APK
+          path: dist/*
+
+      - name: Upload Dedicated Keygen APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tsenakely-Keygen-APK
+          path: dist-keygen/TsenakelyKeygen.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: Tsenakely ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          make_latest: true
+          generate_release_notes: true
+          files: dist/*
